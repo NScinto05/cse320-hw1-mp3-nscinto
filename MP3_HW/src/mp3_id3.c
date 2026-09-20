@@ -186,11 +186,6 @@ static char *decode_text_frame(const uint8_t *data, size_t size)
         int big_endian = (encoding == 2);
 
         if (encoding == 1 && size - start >= 2) {
-            /*
-             * UTF-16 BOM:
-             *   FE FF -> big endian
-             *   FF FE -> little endian
-             */
             if (data[start] == 0xFE && data[start + 1] == 0xFF) {
                 big_endian = 1;
                 start += 2;
@@ -405,6 +400,9 @@ int mp3_extract_metadata(const char *filename, mp3_metadata_t *out)
 
             if (!strcmp(frame->frame_id, "COMM")) 
                 frame->value = decode_comment_frame(data + pos + 10, (size_t)frame_size);
+            /* fix first char missing in PRIV category */
+            else if (!strcmp(frame->frame_id, "PRIV"))
+                frame->value = decode_text_frame(data + pos + 9, (size_t)frame_size);
             else 
                 frame->value = decode_text_frame(data + pos + 10, (size_t)frame_size);
             
