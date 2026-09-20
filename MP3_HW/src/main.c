@@ -78,7 +78,7 @@ int main(int argc, char **argv)
                 return EXIT_FAILURE;
             }
 
-            PRINT_METADATA_HEADER(input_file);
+            //PRINT_METADATA_HEADER(input_file);
 
             if (metadata.has_v2) {
                 PRINT_METADATA_V2_VERSION(metadata.v2.major, metadata.v2.minor);
