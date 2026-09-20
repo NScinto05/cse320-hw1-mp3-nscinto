@@ -92,7 +92,8 @@ int main(int argc, char **argv)
                 PRINT_METADATA_V1_ARTIST(metadata.v1.artist);
                 PRINT_METADATA_V1_ALBUM(metadata.v1.album);
                 PRINT_METADATA_V1_YEAR(metadata.v1.year);
-                PRINT_METADATA_V1_COMMENT(metadata.v1.comment);
+                if (metadata.v1.comment[0]) 
+                    PRINT_METADATA_V1_COMMENT(metadata.v1.comment);
 
                 if (metadata.v1.has_track) PRINT_METADATA_V1_TRACK(metadata.v1.track);
                 
