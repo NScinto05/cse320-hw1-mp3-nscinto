@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int load_pcm(const char *path, uint8_t **file_data, size_t *file_size, 
         size_t *mpeg_start, size_t *mpeg_end, mp3_pcm_buffer_t *pcm)
@@ -56,10 +57,14 @@ static int load_pcm(const char *path, uint8_t **file_data, size_t *file_size,
 static int seconds_to_frame(double seconds, int sample_rate_hz, size_t *out_frame)
 {
     double frames;
+    double sample_rate;
 
     if (!out_frame || sample_rate_hz <= 0 || seconds != seconds || seconds < 0.0) return -1;
 
-    frames = seconds * (double)sample_rate_hz;
+    sample_rate = (double)sample_rate_hz;
+
+    frames = seconds * sample_rate;
+    //frames = seconds * (double)sample_rate_hz;
 
     if (frames > (double)SIZE_MAX) return -1;
 
@@ -82,7 +87,9 @@ static int resample_pcm(const mp3_pcm_buffer_t *src, int dst_rate, int16_t **out
     *out_samples = NULL;
     *out_frames = 0;
 
-    src_frames = src->sample_count / (size_t)src->channels;
+    size_t channels = src->channels;
+    src_frames = src->sample_count / channels;
+    //src_frames = src->sample_count / (size_t)src->channels;
 
     if (src->sample_rate_hz == dst_rate) {
         if (src->sample_count > SIZE_MAX / sizeof(int16_t)) return -1;
@@ -100,7 +107,13 @@ static int resample_pcm(const mp3_pcm_buffer_t *src, int dst_rate, int16_t **out
     }
 
     {
-        double target = (double)src_frames * (double)dst_rate / (double)src->sample_rate_hz;
+        double s_frames, d_rate, sample_rate;
+        s_frames = (double)src_frames;
+        d_rate = (double)dst_rate;
+        sample_rate = (double)src->sample_rate_hz;
+
+        double target = s_frames * d_rate / sample_rate;
+        //double target = (double)src_frames * (double)dst_rate / (double)src->sample_rate_hz;
 
         if (target < 1.0) target = 1.0;
 
@@ -111,9 +124,11 @@ static int resample_pcm(const mp3_pcm_buffer_t *src, int dst_rate, int16_t **out
 
     if (!dst_frames) return -1;
 
-    if (dst_frames > SIZE_MAX / (size_t)src->channels) return -1;
+    //if (dst_frames > SIZE_MAX / (size_t)src->channels) return -1;
+    if (dst_frames > SIZE_MAX / channels) return -1;
 
-    sample_count = dst_frames * (size_t)src->channels;
+    //sample_count = dst_frames * (size_t)src->channels;
+    sample_count = dst_frames * channels;
 
     if (sample_count > SIZE_MAX / sizeof(int16_t)) return -1;
 
@@ -126,13 +141,21 @@ static int resample_pcm(const mp3_pcm_buffer_t *src, int dst_rate, int16_t **out
         size_t left;
         size_t right;
         double fraction;
+        double i_d, l_d;
+        double s_fr, d_fr;
 
         if (dst_frames == 1 || src_frames == 1) {
             left = 0;
             right = 0;
             fraction = 0.0;
         } else {
-            source_position = (double)i * (double)(src_frames - 1) / (double)(dst_frames - 1);
+            i_d = i;
+            s_fr = (double)(src_frames - 1);
+            d_fr = (double)(dst_frames -1);
+
+
+            source_position = i_d * s_fr / d_fr;
+            //source_position = (double)i * (double)(src_frames - 1) / (double)(dst_frames - 1);
 
             left = (size_t)source_position;
 
@@ -142,16 +165,27 @@ static int resample_pcm(const mp3_pcm_buffer_t *src, int dst_rate, int16_t **out
                 fraction = 0.0;
             } else {
                 right = left + 1;
-                fraction = source_position - (double)left;
+                l_d = (double)left;
+                fraction = source_position - l_d;
+                //fraction = source_position - (double)left;
             }
         }
 
-        for (int channel = 0; channel < src->channels; channel++) {
-            int16_t a = src->samples[left * (size_t)src->channels + (size_t)channel];
+        //for (int channel = 0; channel < src->channels; channel++) {
+        for (int channel = 0; channel < channels; channel++) {
+            size_t channel_t = (size_t)channel;
+            double d_a, d_b;
+            //int16_t a = src->samples[left * (size_t)src->channels + (size_t)channel];
+            int16_t a = src->samples[left * channels + channel_t];
 
-            int16_t b = src->samples[right * (size_t)src->channels + (size_t)channel];
+            //int16_t b = src->samples[right * (size_t)src->channels + (size_t)channel];
+            int16_t b = src->samples[right * channels + channel_t];
 
-            double value = (double)a + ((double)b - (double)a) * fraction;
+            d_a = (double)a;
+            d_b = (double)b;
+
+            double value = d_a + (d_b - d_a) * fraction;
+            //double value = (double)a + ((double)b - (double)a) * fraction;
 
             /* clamp */
             if (value > 32767.0) 
@@ -270,10 +304,40 @@ static int write_result(const char *output_path, const uint8_t *base_file, size_
         offset += suffix_size;
     }
 
+    /*
     if (offset != output_size || util_write_file(output_path, output, output_size)) {
         free(output);
         return -1;
     }
+    */
+
+    if (offset != output_size) {
+        free(output);
+        return -1;
+    }
+
+    // try and prevent testing race condition
+    char temp_path[4096];
+    
+    int n = snprintf(temp_path, sizeof(temp_path), "%s.%ld.tmp", output_path, (long)getpid());
+    
+    if (n < 0 || (size_t)n >= sizeof(temp_path)) {
+        free(output);
+        return -1;
+    }
+    
+    if (util_write_file(temp_path, output, output_size)) {
+        unlink(temp_path);
+        free(output);
+        return -1;
+    }
+
+    if (rename(temp_path, output_path) != 0) {
+        unlink(temp_path);
+        free(output);
+        return -1;
+    }
+
 
     free(output);
     return 0;
@@ -308,6 +372,9 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
     size_t skipped_base_frames;
     size_t output_frames;
     size_t output_samples;
+    size_t base_channels;
+    size_t overlay_channels;
+
 
     int16_t *output_pcm_samples = NULL;
     mp3_pcm_buffer_t output_pcm;
@@ -336,7 +403,11 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
     (void)overlay_mpeg_start;
     (void)overlay_mpeg_end;
 
-    base_frames = base_pcm.sample_count / (size_t)base_pcm.channels;
+    base_channels = (size_t)base_pcm.channels;
+    overlay_channels = (size_t)overlay_pcm.channels;
+
+    base_frames = base_pcm.sample_count / base_channels;
+
 
     if (seconds_to_frame(start_sec, base_pcm.sample_rate_hz, &start_frame)) goto cleanup;
 
@@ -345,8 +416,8 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
     if (resample_pcm(&overlay_pcm, base_pcm.sample_rate_hz, &resampled_samples, &resampled_frames))
         goto cleanup;
 
-    if (convert_channels(resampled_samples, resampled_frames, overlay_pcm.channels, 
-                base_pcm.channels, &converted_samples)) goto cleanup;
+    if (convert_channels(resampled_samples, resampled_frames, overlay_channels, 
+                base_channels, &converted_samples)) goto cleanup;
 
     replacement_frames = resampled_frames;
 
@@ -366,9 +437,11 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
 
     output_frames += base_after - skipped_base_frames;
 
-    if (output_frames == 0 || output_frames > SIZE_MAX / (size_t)base_pcm.channels) goto cleanup;
+    if (output_frames == 0 || output_frames > SIZE_MAX / base_channels) goto cleanup;
+    //if (output_frames == 0 || output_frames > SIZE_MAX / (size_t)base_pcm.channels) goto cleanup;
 
-    output_samples = output_frames * (size_t)base_pcm.channels;
+    output_samples = output_frames * base_channels;
+    //output_samples = output_frames * (size_t)base_pcm.channels;
 
     if (output_samples > SIZE_MAX / sizeof(int16_t)) goto cleanup;
 
@@ -378,10 +451,13 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
 
     if (start_frame > 0) 
         memcpy(output_pcm_samples, base_pcm.samples, 
-                start_frame * (size_t)base_pcm.channels * sizeof(int16_t));
+                start_frame * base_channels * sizeof(int16_t));
+                //start_frame * (size_t)base_pcm.channels * sizeof(int16_t));
 
-    memcpy(output_pcm_samples + start_frame * (size_t)base_pcm.channels,
-           converted_samples, replacement_frames * (size_t)base_pcm.channels * sizeof(int16_t));
+    //memcpy(output_pcm_samples + start_frame * (size_t)base_pcm.channels,
+    memcpy(output_pcm_samples + start_frame * base_channels,
+           converted_samples, replacement_frames * base_channels * sizeof(int16_t));
+           //converted_samples, replacement_frames * (size_t)base_pcm.channels * sizeof(int16_t));
 
     {
         size_t remaining_base_frames = base_after - skipped_base_frames;
@@ -391,9 +467,14 @@ int mp3_overlay_audio(const char *base_path, const char *overlay_path, double st
 
             size_t src_frame = start_frame + skipped_base_frames;
 
+            memcpy(output_pcm_samples + dst_frame * base_channels,
+                   base_pcm.samples + src_frame * base_channels,
+                   remaining_base_frames * base_channels * sizeof(int16_t));
+            /*
             memcpy(output_pcm_samples + dst_frame * (size_t)base_pcm.channels,
                    base_pcm.samples + src_frame * (size_t)base_pcm.channels,
                    remaining_base_frames * (size_t)base_pcm.channels * sizeof(int16_t));
+                   */
         }
     }
 
