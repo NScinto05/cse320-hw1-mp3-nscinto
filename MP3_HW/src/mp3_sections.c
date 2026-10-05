@@ -38,7 +38,8 @@ const char *mp3_channel_mode_str(int mode)
         case 2:
             return "Dual Channel";
         case 3:
-            return "Single Channel";
+            return "Mono";
+            //return "Single Channel";
         default:
             return "Unknown";
     }
